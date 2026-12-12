@@ -1,0 +1,12 @@
+# Virtuelt miljø
+.venv/
+
+# LFW lastes ned automatisk av notatboken
+data/
+
+# Python og Jupyter
+__pycache__/
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
