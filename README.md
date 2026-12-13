@@ -4,6 +4,8 @@ Et konvolusjonelt nevralt nettverk (CNN) trent i PyTorch til å gjøre om et ans
 
 Modellen trenes med **batch-hard triplet loss** på [Labeled Faces in the Wild (LFW)](https://vis-www.cs.umass.edu/lfw/) og evalueres på personer den aldri har sett under treningen.
 
+**[Prøv det her](https://runesor.github.io/cnn-face-recognition/)**: start kameraet, registrer deg med noen bilder, og la modellen kjenne deg igjen. Alt skjer i nettleseren, og ingen bilder sendes noe sted.
+
 ## Innhold
 
 | Fil | Beskrivelse |
@@ -30,6 +32,8 @@ pip install -r requirements.txt
 Åpne `01_ansikt_embedding.ipynb` i VS Code, velg `.venv` som kernel og kjør cellene ovenfra og ned. LFW (~200 MB) lastes ned automatisk til `data/` første gang. Bruker Apple-GPU (MPS) hvis den er tilgjengelig.
 
 ## Nettsiden
+
+Publisert med GitHub Pages fra `docs/` på https://runesor.github.io/cnn-face-recognition/. Kjøre lokalt:
 
 ```bash
 python3 -m http.server 8123
