@@ -10,3 +10,7 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Genereres av tools/ (store, kan lages på nytt)
+tools/lfw_liste.json
+tools/kalibrering.json

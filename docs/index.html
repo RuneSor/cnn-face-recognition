@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ansiktsgjenkjenning</title>
+<style>
+  :root {
+    --bg: #fafaf9; --fg: #1c1917; --muted: #78716c; --card: #fff; --line: #e7e5e4;
+    --accent: #2563eb; --ok: #15803d; --bad: #b91c1c; --bar: #93c5fd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1c1917; --fg: #f5f5f4; --muted: #a8a29e; --card: #292524; --line: #44403c;
+            --accent: #60a5fa; --ok: #4ade80; --bad: #f87171; --bar: #1e40af; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto; max-width: 760px; font: 16px/1.45 system-ui, sans-serif;
+    background: var(--bg); color: var(--fg);
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+             max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.1rem; margin: 24px 0 8px; }
+  p.lead { margin: 0 0 12px; color: var(--muted); }
+  [hidden] { display: none !important; }
+  #status { min-height: 1.45em; margin: 8px 0; color: var(--muted); }
+  #status.error { color: var(--bad); }
+
+  .camera { display: flex; gap: 12px; align-items: flex-start; }
+  .stage { position: relative; flex: 1; background: #000; border-radius: 12px; overflow: hidden;
+           aspect-ratio: 4 / 3; transform: scaleX(-1); /* speilvendt, som et speil */ }
+  .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .seen { width: 96px; text-align: center; font-size: 0.75rem; color: var(--muted); }
+  .seen canvas { width: 94px; height: 124px; image-rendering: pixelated; border-radius: 6px;
+                 background: var(--line); display: block; margin-bottom: 4px; transform: scaleX(-1); }
+
+  button, input[type=text] { font: inherit; border-radius: 10px; padding: 10px 14px; min-height: 44px; }
+  button { border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+  button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  input[type=text] { border: 1px solid var(--line); background: var(--card); color: var(--fg); flex: 1; min-width: 0; }
+  .row { display: flex; gap: 8px; margin: 10px 0; align-items: center; flex-wrap: wrap; }
+  #start { width: 100%; margin-top: 12px; }
+  #live-label { min-height: 1.45em; margin: 6px 0 0; font-weight: 600; }
+  label.inline { display: flex; gap: 8px; align-items: center; }
+  input[type=range] { flex: 1; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .verdict { font-size: 1.15rem; font-weight: 600; margin: 0 0 8px; }
+  .verdict.ok { color: var(--ok); } .verdict.bad { color: var(--bad); }
+  .score { display: grid; grid-template-columns: 7em 1fr 3.2em; gap: 8px; align-items: center; margin: 4px 0; font-size: 0.9rem; }
+  .score .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .track { position: relative; height: 12px; background: var(--line); border-radius: 6px; }
+  .track .fill { position: absolute; inset: 0 auto 0 0; background: var(--bar); border-radius: 6px; }
+  .track .fill.match { background: var(--ok); }
+  .track .limit { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--fg); }
+  .score .val { text-align: right; font-variant-numeric: tabular-nums; }
+
+  ul.persons { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  ul.persons li { display: flex; gap: 10px; align-items: center; }
+  ul.persons .name { flex: 1; font-weight: 600; }
+  ul.persons .thumbs { display: flex; gap: 2px; }
+  ul.persons img { width: 24px; height: 32px; border-radius: 3px; image-rendering: pixelated; transform: scaleX(-1); }
+  .empty { color: var(--muted); }
+  footer { margin-top: 28px; font-size: 0.85rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>Ansiktsgjenkjenning</h1>
+<p class="lead">Registrer deg med noen bilder fra kameraet, og la modellen kjenne deg igjen. Modellen er et lite CNN trent på LFW i <code>01_ansikt_embedding.ipynb</code>.</p>
+
+<div class="camera">
+  <div class="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="overlay"></canvas>
+  </div>
+  <div class="seen">
+    <canvas id="crop" width="47" height="62"></canvas>
+    Dette ser modellen
+  </div>
+</div>
+<p id="live-label"></p>
+<p id="status">Laster modeller …</p>
+<button id="start" disabled>Start kamera</button>
+
+<section id="actions" hidden>
+  <form class="row" id="register-form">
+    <input type="text" id="name" placeholder="Navn" aria-label="Navn" autocomplete="off" maxlength="40">
+    <button type="submit" id="register">Registrer (5 bilder)</button>
+  </form>
+  <div class="row">
+    <button id="check">Hvem er dette? (3 bilder)</button>
+    <label class="inline"><input type="checkbox" id="live"> Kjenn igjen fortløpende</label>
+  </div>
+  <label class="inline">Terskel <input type="range" id="threshold" min="0" max="1" step="0.01"> <output id="threshold-value"></output></label>
+</section>
+
+<section id="result-section" hidden>
+  <h2>Resultat</h2>
+  <div class="card" id="result"></div>
+</section>
+
+<h2>Lagrede personer</h2>
+<ul class="persons" id="persons"></ul>
+<div class="row"><button class="secondary" id="clear" hidden>Slett alle</button></div>
+
+<footer>
+  Alt skjer i nettleseren. Bildene sendes ikke noe sted, og bare små utsnitt og embeddings lagres i nettleseren på denne enheten.
+  Modellen er liten og trent på nyhetsbilder av kjendiser, så den tar feil oftere enn ansiktsgjenkjenning i en telefon.
+</footer>
+
+<script type="module">
+import { W, H, createDetector, createEmbedder, largestFace, keypointsPx, alignFace, embed, dot, meanEmbedding }
+  from "./face.js";
+
+const STORE_PERSONS = "ansikt_personer_v1";
+const STORE_THRESHOLD = "ansikt_terskel_v1";
+const $ = id => document.getElementById(id);
+const video = $("video"), overlay = $("overlay"), crop = $("crop");
+
+// ---------- Lagring ----------
+function load(key, fallback) {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); }
+  catch { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); }
+  catch { setStatus("Kunne ikke lagre i nettleseren (localStorage er blokkert eller full).", true); }
+}
+
+// ---------- Tilstand ----------
+const state = {
+  persons: load(STORE_PERSONS, []),   // [{ name, embeddings: number[][], thumbs: string[] }]
+  threshold: null,                    // settes fra face_template.json eller lagret verdi
+  ready: false, cameraOn: false, busy: false, live: false,
+  result: null,                       // { ranking: [{ name, score }], thumb }
+};
+let detector, session, template;
+
+function setStatus(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", error);
+}
+
+// ---------- Visning ----------
+function render() {
+  $("start").hidden = state.cameraOn;
+  $("start").disabled = !state.ready;
+  $("actions").hidden = !state.cameraOn;
+  for (const id of ["register", "check", "name"]) $(id).disabled = state.busy;
+  $("threshold").value = state.threshold;
+  $("threshold-value").textContent = state.threshold.toFixed(2);
+
+  // Resultat
+  $("result-section").hidden = !state.result;
+  if (state.result) {
+    const box = $("result");
+    box.replaceChildren();
+    const [best] = state.result.ranking;
+    const verdict = document.createElement("p");
+    if (!best) {
+      verdict.textContent = "Ingen personer er registrert ennå.";
+      verdict.className = "verdict";
+    } else if (best.score >= state.threshold) {
+      verdict.textContent = `Dette er trolig ${best.name}`;
+      verdict.className = "verdict ok";
+    } else {
+      verdict.textContent = "Ukjent person";
+      verdict.className = "verdict bad";
+    }
+    box.append(verdict);
+    for (const { name, score } of state.result.ranking) {
+      const row = document.createElement("div");
+      row.className = "score";
+      const n = document.createElement("span"); n.className = "name"; n.textContent = name;
+      const track = document.createElement("div"); track.className = "track";
+      const fill = document.createElement("div");
+      fill.className = "fill" + (score >= state.threshold ? " match" : "");
+      fill.style.width = `${Math.max(0, score) * 100}%`;
+      const limit = document.createElement("div"); limit.className = "limit";
+      limit.style.left = `${state.threshold * 100}%`;
+      track.append(fill, limit);
+      const v = document.createElement("span"); v.className = "val"; v.textContent = score.toFixed(2);
+      row.append(n, track, v);
+      box.append(row);
+    }
+  }
+
+  // Lagrede personer
+  const list = $("persons");
+  list.replaceChildren();
+  if (state.persons.length === 0) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "Ingen ennå.";
+    list.append(li);
+  }
+  state.persons.forEach((p, i) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span"); name.className = "name";
+    name.textContent = `${p.name} (${p.embeddings.length})`;
+    const thumbs = document.createElement("span"); thumbs.className = "thumbs";
+    for (const src of p.thumbs.slice(-5)) {
+      const img = document.createElement("img"); img.src = src; img.alt = "";
+      thumbs.append(img);
+    }
+    const del = document.createElement("button");
+    del.className = "secondary"; del.textContent = "Slett";
+    del.onclick = () => { state.persons.splice(i, 1); save(STORE_PERSONS, state.persons); state.result = null; render(); };
+    li.append(name, thumbs, del);
+    list.append(li);
+  });
+  $("clear").hidden = state.persons.length === 0;
+}
+
+// ---------- Kamera og deteksjon ----------
+let lastVideoTime = -1;
+let frameWaiters = [];
+let liveBusy = false, lastLive = 0;
+
+function nextFrame() {
+  return new Promise(resolve => frameWaiters.push(resolve));
+}
+
+function drawOverlay(detections) {
+  overlay.width = video.videoWidth;
+  overlay.height = video.videoHeight;
+  const ctx = overlay.getContext("2d");
+  ctx.lineWidth = Math.max(2, overlay.width / 320);
+  for (const d of detections) {
+    const b = d.boundingBox;
+    ctx.strokeStyle = detections.length === 1 ? "#4ade80" : "#fbbf24";
+    ctx.strokeRect(b.originX, b.originY, b.width, b.height);
+    ctx.fillStyle = "#60a5fa";
+    for (const k of d.keypoints.slice(0, 4)) {
+      ctx.beginPath();
+      ctx.arc(k.x * overlay.width, k.y * overlay.height, ctx.lineWidth * 1.5, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+  }
+}
+
+function loop() {
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const res = detector.detectForVideo(video, performance.now());
+    const face = largestFace(res);
+    drawOverlay(res.detections);
+    if (face) alignFace(video, keypointsPx(face, video.videoWidth, video.videoHeight), template, crop);
+    const info = { count: res.detections.length, hasFace: !!face };
+    const waiters = frameWaiters;
+    frameWaiters = [];
+    waiters.forEach(resolve => resolve(info));
+    if (state.live && !state.busy) liveRecognize(info);
+  }
+  requestAnimationFrame(loop);
+}
+
+async function liveRecognize(info) {
+  const now = performance.now();
+  if (liveBusy || now - lastLive < 250) return;
+  if (!info.hasFace) { $("live-label").textContent = "Ser ikke noe ansikt"; return; }
+  liveBusy = true; lastLive = now;
+  try {
+    const [best] = rank(await embed(session, snapshot()));
+    $("live-label").textContent = !best ? "Ingen registrerte personer"
+      : best.score >= state.threshold ? `${best.name} (${best.score.toFixed(2)})`
+      : `Ukjent (nærmest ${best.name}, ${best.score.toFixed(2)})`;
+  } finally { liveBusy = false; }
+}
+
+// Kopi av utsnittet modellen ser nå
+function snapshot() {
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  c.getContext("2d").drawImage(crop, 0, 0);
+  return c;
+}
+
+// Ta ett bilde når det er nøyaktig ett ansikt i bildet
+async function captureOne(timeoutMs = 10000) {
+  const start = performance.now();
+  for (;;) {
+    const info = await nextFrame();
+    if (info.count === 1) {
+      const c = snapshot();
+      return { emb: await embed(session, c), thumb: c.toDataURL("image/jpeg", 0.9) };
+    }
+    const problem = info.count === 0 ? "Finner ikke noe ansikt" : "Det er mer enn ett ansikt i bildet";
+    if (performance.now() - start > timeoutMs) throw new Error(`${problem}. Prøv igjen.`);
+    setStatus(`${problem} …`);
+  }
+}
+
+async function captureSeries(n, gapMs, label) {
+  const shots = [];
+  for (let i = 0; i < n; i++) {
+    setStatus(`${label} ${i + 1} av ${n} …`);
+    shots.push(await captureOne());
+    if (i < n - 1) await new Promise(r => setTimeout(r, gapMs));
+  }
+  return shots;
+}
+
+function rank(emb) {
+  return state.persons
+    .map(p => ({ name: p.name, score: Math.max(...p.embeddings.map(e => dot(emb, e))) }))
+    .sort((a, b) => b.score - a.score);
+}
+
+// ---------- Handlinger ----------
+async function startCamera() {
+  if (!window.isSecureContext) {
+    setStatus("Kameraet krever https eller localhost.", true);
+    return;
+  }
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+    });
+    await video.play();
+    state.cameraOn = true;
+    setStatus("Kameraet er på. Registrer deg, eller trykk «Hvem er dette?».");
+    render();
+    requestAnimationFrame(loop);
+  } catch (e) {
+    setStatus(e.name === "NotAllowedError" ? "Du må gi siden tilgang til kameraet." : `Kameraet startet ikke: ${e.message}`, true);
+  }
+}
+
+async function register(name) {
+  state.busy = true; render();
+  try {
+    const shots = await captureSeries(5, 600, "Bilde (snu hodet litt mellom bildene)");
+    let person = state.persons.find(p => p.name.toLowerCase() === name.toLowerCase());
+    if (!person) { person = { name, embeddings: [], thumbs: [] }; state.persons.push(person); }
+    for (const s of shots) {
+      person.embeddings.push(Array.from(s.emb, x => Math.round(x * 1e4) / 1e4));
+      person.thumbs.push(s.thumb);
+    }
+    save(STORE_PERSONS, state.persons);
+    $("name").value = "";
+    setStatus(`${name} er registrert med ${person.embeddings.length} bilder.`);
+  } catch (e) {
+    setStatus(e.message, true);
+  } finally {
+    state.busy = false; render();
+  }
+}
+
+async function check() {
+  state.busy = true; render();
+  try {
+    const shots = await captureSeries(3, 300, "Bilde");
+    const emb = meanEmbedding(shots.map(s => s.emb));
+    state.result = { ranking: rank(emb) };
+    setStatus("Ferdig. Høyere tall betyr mer lik (1 = identisk).");
+  } catch (e) {
+    setStatus(e.message, true);
+  } finally {
+    state.busy = false; render();
+  }
+}
+
+$("start").onclick = startCamera;
+$("register-form").onsubmit = e => {
+  e.preventDefault();
+  const name = $("name").value.trim();
+  if (!name) { setStatus("Skriv inn et navn først.", true); $("name").focus(); return; }
+  register(name);
+};
+$("check").onclick = check;
+$("live").onchange = e => { state.live = e.target.checked; $("live-label").textContent = ""; };
+$("threshold").oninput = e => { state.threshold = Number(e.target.value); save(STORE_THRESHOLD, state.threshold); render(); };
+$("clear").onclick = () => {
+  if (!confirm("Slette alle lagrede personer?")) return;
+  state.persons = []; state.result = null; save(STORE_PERSONS, state.persons); render();
+};
+
+// ---------- Oppstart ----------
+try {
+  template = await (await fetch("face_template.json")).json();
+  state.threshold = load(STORE_THRESHOLD, template.threshold);
+  render();
+  [detector, session] = await Promise.all([createDetector("VIDEO"), createEmbedder("face_embedder.onnx")]);
+  template = template.points;
+  state.ready = true;
+  setStatus("Klar.");
+  render();
+} catch (e) {
+  setStatus(`Kunne ikke laste modellene: ${e.message}`, true);
+}
+</script>
+</body>
+</html>

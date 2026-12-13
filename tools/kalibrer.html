@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<title>Kalibrering mot LFW</title>
+</head>
+<body>
+<pre id="log"></pre>
+<script type="module">
+// Kjøres av tools/kalibrer.mjs (Playwright). Serveres fra prosjektmappen, så /data og /docs er tilgjengelige.
+// 1. Finner snittposisjonen til øyne, nese og munn i LFW-utsnittet (treningspersonene) → malen.
+// 2. Kjører hele nettleser-pipelinen (detektor → oppretting → ONNX) på testpersonene.
+import { createDetector, createEmbedder, keypointsPx, alignFace, embed, W, H } from "/docs/face.js";
+
+const log = msg => { document.getElementById("log").textContent += msg + "\n"; console.log(msg); };
+
+// Samme utsnitt som fetch_lfw_people: rad 70–195, kolonne 78–172 av 250×250, skalert til 62×47
+const toCrop = ([x, y]) => [(x - 78) * W / 94, (y - 70) * H / 125];
+
+// LFW-bilder kan ha flere ansikter; personen det gjelder står i midten
+function centerFace(result, size) {
+  let best = null, bestD = Infinity;
+  for (const d of result.detections) {
+    if (!d.boundingBox || d.keypoints.length < 4) continue;
+    const b = d.boundingBox;
+    const dist = Math.hypot(b.originX + b.width / 2 - size / 2, b.originY + b.height / 2 - size / 2);
+    if (dist < bestD) { best = d; bestD = dist; }
+  }
+  return best;
+}
+
+async function loadImage(path) {
+  const img = new Image();
+  img.src = "/" + path;
+  await img.decode();
+  return img;
+}
+
+const median = xs => { const s = [...xs].sort((a, b) => a - b); return s[s.length >> 1]; };
+
+async function run() {
+  const rows = await (await fetch("/tools/lfw_liste.json")).json();
+  const detector = await createDetector("IMAGE");
+  const session = await createEmbedder("/docs/face_embedder.onnx");
+  log("Modeller lastet");
+
+  // 1. Malen fra treningspersonene
+  const pts = [];
+  let missed = 0;
+  const train = rows.filter(r => r.split === "train");
+  for (const [i, r] of train.entries()) {
+    const img = await loadImage(r.path);
+    const face = centerFace(detector.detect(img), img.naturalWidth);
+    if (face) pts.push(keypointsPx(face, img.naturalWidth, img.naturalHeight).map(toCrop));
+    else missed++;
+    if (i % 1000 === 0) log(`mal: ${i}/${train.length}`);
+  }
+  const template = [0, 1, 2, 3].map(k => [median(pts.map(p => p[k][0])), median(pts.map(p => p[k][1]))]);
+  log(`Mal fra ${pts.length} bilder (${missed} uten ansikt): ${JSON.stringify(template)}`);
+
+  // 2. Hele pipelinen på testpersonene
+  const out = document.createElement("canvas");
+  const test = rows.map((r, i) => ({ ...r, i })).filter(r => r.split === "test");
+  const embeddings = [], samples = [];
+  let testMissed = 0;
+  for (const [n, r] of test.entries()) {
+    const img = await loadImage(r.path);
+    const face = centerFace(detector.detect(img), img.naturalWidth);
+    if (!face) { testMissed++; embeddings.push(null); continue; }
+    alignFace(img, keypointsPx(face, img.naturalWidth, img.naturalHeight), template, out);
+    embeddings.push(Array.from(await embed(session, out)));
+    if (samples.length < 16) samples.push({ i: r.i, png: out.toDataURL("image/png") });
+    if (n % 500 === 0) log(`test: ${n}/${test.length}`);
+  }
+  log(`Test: ${test.length - testMissed} embeddings, ${testMissed} uten ansikt`);
+
+  window.result = {
+    template, trainUsed: pts.length, trainMissed: missed,
+    testIndex: test.map(r => r.i), labels: test.map(r => r.label), embeddings, samples,
+  };
+}
+
+run().catch(e => { log("FEIL: " + e.stack); window.result = { error: String(e) }; });
+</script>
+</body>
+</html>

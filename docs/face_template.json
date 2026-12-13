@@ -1,0 +1,22 @@
+{
+  "points": [
+    [
+      12.47,
+      22.76
+    ],
+    [
+      35.21,
+      22.21
+    ],
+    [
+      23.96,
+      35.32
+    ],
+    [
+      24.25,
+      46.78
+    ]
+  ],
+  "threshold": 0.373,
+  "note": "Punktene (høyre øye, venstre øye, nesetipp, munn) i 47×62-bildet. Lages av tools/evaluer.py."
+}
